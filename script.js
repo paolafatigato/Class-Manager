@@ -2998,14 +2998,115 @@ function restoreSeatingHistoryEntry() {
 let wheelRotation = 0;
 let wheelSpinning = false;
 
-function showWheel() {
-  document.getElementById('wheelModal').classList.add('active');
-  if (!wheelSpinning) document.getElementById('wheelResult').textContent = '';
+// Alunni esclusi dalla ruota (assenti ecc.): valgono per classe e solo per
+// oggi, così domani tornano tutti dentro senza doverci pensare.
+const WHEEL_OUT_KEY = 'classroomManagerWheelOut';
+
+function readWheelOut() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WHEEL_OUT_KEY));
+    if (saved && saved.date === new Date().toDateString()) return saved;
+  } catch (e) { console.error('Wheel exclusions read error:', e); }
+  return { date: new Date().toDateString(), classes: {} };
+}
+
+function getWheelOut() {
+  return new Set(readWheelOut().classes[currentClassId] || []);
+}
+
+function setWheelOut(names) {
+  const saved = readWheelOut();
+  saved.classes[currentClassId] = [...names];
+  try {
+    localStorage.setItem(WHEEL_OUT_KEY, JSON.stringify(saved));
+  } catch (e) { console.error('Wheel exclusions save error:', e); }
+}
+
+function getWheelStudents() {
+  const cls = classes.find(c => c.id === currentClassId);
+  const out = getWheelOut();
+  return cls.students.filter(s => !out.has(s.fullName));
+}
+
+function renderWheelStudents() {
+  const cls = classes.find(c => c.id === currentClassId);
+  const out = getWheelOut();
+  const list = document.getElementById('wheelStudents');
+  list.textContent = '';
+
+  cls.students.forEach(student => {
+    const isIn = !out.has(student.fullName);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'wheel-chip' + (isIn ? '' : ' is-out');
+    chip.textContent = student.displayName;
+    chip.title = student.fullName;
+    chip.setAttribute('aria-pressed', isIn);
+    chip.disabled = wheelSpinning;
+    chip.onclick = () => toggleWheelStudent(student);
+    list.appendChild(chip);
+  });
+
+  const inCount = getWheelStudents().length;
+  document.getElementById('wheelCount').textContent = `${inCount} of ${cls.students.length} on the wheel`;
+  document.getElementById('wheelAllBack').hidden = inCount === cls.students.length;
+}
+
+function toggleWheelStudent(student) {
+  if (wheelSpinning) return;
+  const out = getWheelOut();
+  if (out.has(student.fullName)) out.delete(student.fullName);
+  else out.add(student.fullName);
+  setWheelOut(out);
+  refreshWheel();
+}
+
+// Quale spicchio c'è sotto il puntatore (null: centro o fuori dalla ruota).
+function wheelStudentAt(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+  const x = (event.clientX - rect.left - canvas.clientLeft) * canvas.width / canvas.clientWidth - canvas.width / 2;
+  const y = (event.clientY - rect.top - canvas.clientTop) * canvas.height / canvas.clientHeight - canvas.height / 2;
+  const distance = Math.hypot(x, y);
+  const students = classes.find(c => c.id === currentClassId).students;
+  if (!students.length || distance < 30 || distance > 180) return null;
+
+  const TWO_PI = 2 * Math.PI;
+  const angle = (((Math.atan2(y, x) - wheelRotation) % TWO_PI) + TWO_PI) % TWO_PI;
+  return students[Math.floor(angle / (TWO_PI / students.length))] || null;
+}
+
+function clickWheel(event) {
+  const student = wheelStudentAt(event);
+  if (student) toggleWheelStudent(student);
+}
+
+function hoverWheel(event) {
+  const student = wheelSpinning ? null : wheelStudentAt(event);
+  event.currentTarget.style.cursor = student ? 'pointer' : 'default';
+  event.currentTarget.title = student ? student.fullName : '';
+}
+
+function includeAllOnWheel() {
+  if (wheelSpinning) return;
+  setWheelOut([]);
+  refreshWheel();
+}
+
+function refreshWheel() {
+  document.getElementById('wheelResult').textContent = '';
+  renderWheelStudents();
   drawWheel(wheelRotation);
 }
 
+function showWheel() {
+  document.getElementById('wheelModal').classList.add('active');
+  if (!wheelSpinning) document.getElementById('wheelResult').textContent = '';
+  renderWheelStudents();
+  if (!wheelSpinning) drawWheel(wheelRotation);
+}
+
 function drawWheel(rotation = 0, highlightIndex = -1) {
-  const cls = classes.find(c => c.id === currentClassId);
   const canvas = document.getElementById('wheelCanvas');
   const ctx = canvas.getContext('2d');
   const centerX = canvas.width / 2;
@@ -3014,7 +3115,8 @@ function drawWheel(rotation = 0, highlightIndex = -1) {
   
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   
-  const students = cls.students;
+  const students = classes.find(c => c.id === currentClassId).students;
+  const out = getWheelOut();
   if (!students.length) return;
   
   const sliceAngle = (2 * Math.PI) / students.length;
@@ -3034,7 +3136,8 @@ function drawWheel(rotation = 0, highlightIndex = -1) {
   ctx.rotate(rotation);
 
   students.forEach((student, i) => {
-    ctx.fillStyle = wheelColors[i % wheelColors.length];
+    const isOut = out.has(student.fullName);
+    ctx.fillStyle = isOut ? '#d6d6de' : wheelColors[i % wheelColors.length];
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.arc(0, 0, radius, i * sliceAngle, (i + 1) * sliceAngle);
@@ -3053,9 +3156,13 @@ function drawWheel(rotation = 0, highlightIndex = -1) {
     ctx.save();
     ctx.rotate(i * sliceAngle + sliceAngle / 2);
     ctx.textAlign = 'right';
-    ctx.fillStyle = 'white';
+    ctx.fillStyle = isOut ? '#77778a' : 'white';
     ctx.font = 'bold 14px Arial';
     ctx.fillText(student.displayName, radius - 20, 5);
+    if (isOut) {
+      const width = ctx.measureText(student.displayName).width;
+      ctx.fillRect(radius - 20 - width, 0, width, 1.5);
+    }
     ctx.restore();
   });
 
@@ -3079,18 +3186,20 @@ function drawWheel(rotation = 0, highlightIndex = -1) {
 }
 
 function spinWheel() {
-  const cls = classes.find(c => c.id === currentClassId);
-  const students = cls.students;
+  const students = classes.find(c => c.id === currentClassId).students;
+  const present = getWheelStudents();
 
-  if (!students.length || wheelSpinning) return;
+  if (!present.length || wheelSpinning) return;
   wheelSpinning = true;
+  renderWheelStudents(); // durante il giro i nomi non si toccano
 
   // Prima si estrae lo studente, poi si calcola di quanto girare perché la
   // ruota si fermi col SUO spicchio sotto la freccia (in alto, -90°): così
   // chi esce è proprio quello su cui la ruota si è fermata.
   const TWO_PI = 2 * Math.PI;
   const sliceAngle = TWO_PI / students.length;
-  const winnerIndex = Math.floor(Math.random() * students.length);
+  const winner = present[Math.floor(Math.random() * present.length)];
+  const winnerIndex = students.indexOf(winner);
   const jitter = (Math.random() - 0.5) * sliceAngle * 0.7; // non sempre al centro esatto
   const targetAngle = -Math.PI / 2 - (winnerIndex + 0.5) * sliceAngle + jitter;
   const startRotation = wheelRotation;
@@ -3113,7 +3222,8 @@ function spinWheel() {
       wheelRotation = ((wheelRotation % TWO_PI) + TWO_PI) % TWO_PI;
       drawWheel(wheelRotation, winnerIndex);
       wheelSpinning = false;
-      document.getElementById('wheelResult').textContent = `Selected: ${students[winnerIndex].displayName}`;
+      renderWheelStudents();
+      document.getElementById('wheelResult').textContent = `Selected: ${winner.displayName}`;
     }
   }
   

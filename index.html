@@ -257,9 +257,17 @@
     <div class="modal-content">
       <h2>🎡 Student Picker Wheel</h2>
       <div class="wheel-container">
-        <canvas id="wheelCanvas" width="400" height="400" class="wheel-canvas"></canvas>
+        <canvas id="wheelCanvas" width="400" height="400" class="wheel-canvas" onclick="clickWheel(event)" onmousemove="hoverWheel(event)"></canvas>
         <button class="btn" onclick="spinWheel()">Spin!</button>
         <div class="wheel-result" id="wheelResult"></div>
+      </div>
+      <div class="wheel-roster">
+        <p class="wheel-roster-hint">Click a slice or a name to leave a student out (absent, can't come out). Click again to put them back. Resets tomorrow.</p>
+        <div class="wheel-chips" id="wheelStudents"></div>
+        <div class="wheel-roster-footer">
+          <span id="wheelCount"></span>
+          <button type="button" class="btn btn-small" id="wheelAllBack" onclick="includeAllOnWheel()">Put everyone back</button>
+        </div>
       </div>
       <button class="btn btn-danger" onclick="closeModal('wheelModal')">Close</button>
     </div>
